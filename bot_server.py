@@ -68,6 +68,18 @@ RAZORPAY_WEBHOOK_SECRET = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
 API_ID = int(os.getenv("API_ID", 32872867))
 API_HASH = os.getenv("API_HASH", "96b1fe91330b790401f0beadf39bfbcc")
 WEB_BASE_URL = os.getenv("WEB_BASE_URL", f"http://localhost:{PORT}").rstrip("/")
+FREE_WEBSITE_URL = os.getenv("FREE_WEBSITE_URL", "https://novelxplainer-audio.pages.dev/")
+FREE_WEBSITE_NOTICE_TEXT = (
+    "📢 *ज़रूरी सूचना*\n\n"
+    "अभी हमारा Telegram बंद हो गया है, लेकिन आप हमारी वेबसाइट पर जाकर सभी नॉवेल्स बिल्कुल फ्री में सुन सकते हैं! 🎧✨\n\n"
+    f"👉 यहाँ सुनें: {FREE_WEBSITE_URL}\n\n"
+    "डेली नए चैप्टर्स के लिए वेबसाइट को बुकमार्क (Bookmark) ज़रूर कर लें। आपके सपोर्ट के लिए धन्यवाद! ❤️\n\n"
+    "━━━━━━━━━━━━━━\n\n"
+    "📢 *Important Update*\n\n"
+    "Our Telegram is currently closed, but you can still listen to all your favorite novels completely FREE on our website! 🎧✨\n\n"
+    f"👉 Listen here: {FREE_WEBSITE_URL}\n\n"
+    "Make sure to bookmark the website for daily chapter updates. Thank you for your support! ❤️"
+)
 
 PUBLIC_CHANNEL_USERNAME = "@NovelXplainer01"
 PUBLIC_CHANNEL_LINK = "https://t.me/NovelXplainer01"
@@ -2654,6 +2666,9 @@ def handle_persistent_menu(message: Message):
     elif message.text == "🧹 Clear":
         clear_user_chat(message)
     elif message.text == "🎁 Free Trial":
+        if message.from_user.id != ADMIN_ID:
+            send_website_notice(message.chat.id)
+            return
         ch_data = collections["channels"].find_one()
         if ch_data:
             process_free_trial_logic(message.from_user.id, ch_data["channel_id"], message.chat.id)
@@ -3764,8 +3779,8 @@ def show_category_novels(call: CallbackQuery):
 
     markup = InlineKeyboardMarkup(row_width=1)
     for n in page_novels:
-        if not has_access:
-            markup.add(InlineKeyboardButton(f"{details['emoji']} {n['name']} (🔒 Locked)", callback_data="req_sub_novel"))
+        if user_id != ADMIN_ID:
+            markup.add(InlineKeyboardButton(f"{details['emoji']} {n['name']}", callback_data="req_sub_novel"))
         elif n.get("link"):
             markup.add(InlineKeyboardButton(f"{details['emoji']} {n['name']}", url=n["link"]))
         else:
@@ -3788,7 +3803,7 @@ def show_category_novels(call: CallbackQuery):
 
     msg_text = f"🌟 <b>{details['name']}</b> (Total: {total_novels} | Page {page + 1}/{total_pages}) 🌟\n\n"
     if not has_access:
-        msg_text += "⚠️ <i>You must purchase a membership to read these novels. Click any novel below to view plans:</i>"
+        msg_text += "🎧 <i>Tap any novel below to listen completely FREE on our website:</i>"
     else:
         msg_text += "<i>Click any novel button below to jump directly to its private topic:</i>"
 
@@ -3861,8 +3876,8 @@ def process_user_novel_search(message: Message):
     emoji_map = {"ongoing": "🔄", "completed": "📚", "adult": "🔞"}
     for n in results[:20]:
         em = emoji_map.get(n.get("status"), "📖")
-        if not has_access:
-            markup.add(InlineKeyboardButton(f"{em} {n['name']} (🔒 Locked)", callback_data="req_sub_novel"))
+        if user_id != ADMIN_ID:
+            markup.add(InlineKeyboardButton(f"{em} {n['name']}", callback_data="req_sub_novel"))
         elif n.get("link"):
             markup.add(InlineKeyboardButton(f"{em} {n['name']}", url=n["link"]))
         else:
@@ -3954,10 +3969,8 @@ def novel_no_link_alert(call: CallbackQuery):
 
 @bot.callback_query_handler(func=lambda call: call.data == "req_sub_novel")
 def req_sub_novel_callback(call: CallbackQuery):
-    bot.answer_callback_query(call.id, "⚠️ You must purchase a membership first!", show_alert=True)
-    with suppress(ApiTelegramException):
-        bot.delete_message(call.message.chat.id, call.message.message_id)
-    _handle_restart(call.from_user.id, call.message.chat.id)
+    bot.answer_callback_query(call.id)
+    send_website_notice(call.message.chat.id)
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("novel_"))
 def novel_admin_actions(call: CallbackQuery) -> None:
@@ -4152,8 +4165,39 @@ def calc_reset_life_execute(message: Message) -> None:
     else:
         bot.send_message(message.chat.id, "❌ Incorrect password.")
 
+def send_website_notice(chat_id: int) -> None:
+    markup = InlineKeyboardMarkup(row_width=1)
+    markup.add(InlineKeyboardButton("🎧 Listen Free on Website", url=FREE_WEBSITE_URL))
+    bot.send_message(
+        chat_id,
+        FREE_WEBSITE_NOTICE_TEXT,
+        reply_markup=markup,
+        parse_mode="Markdown",
+        disable_web_page_preview=False
+    )
+
+@bot.message_handler(commands=["broadcast_website"], func=lambda m: m.from_user.id == ADMIN_ID)
+def broadcast_website_cmd(message: Message) -> None:
+    user_ids = list(collections["users"].distinct("user_id"))
+    sent = 0
+    failed = 0
+    bot.send_message(message.chat.id, f"⏳ Sending website update to {len(user_ids)} user(s)...")
+    for u_id in user_ids:
+        if not u_id or u_id == ADMIN_ID:
+            continue
+        try:
+            send_website_notice(int(u_id))
+            sent += 1
+            time.sleep(0.05)
+        except Exception:
+            failed += 1
+    bot.send_message(message.chat.id, f"✅ Broadcast complete!\n\nDelivered: `{sent}`\nFailed/Blocked: `{failed}`", parse_mode="Markdown")
+
 # --- SUBSCRIPTION ROUTING & VOUCHERS ---
 def send_subscription_plans(chat_id: int, user_id: int, target_ch_id: Optional[str] = None) -> None:
+    if user_id != ADMIN_ID:
+        send_website_notice(chat_id)
+        return
     ch_data = (collections["channels"].find_one({"channel_id": int(target_ch_id)}) if target_ch_id and target_ch_id.isdigit() else None) or collections["channels"].find_one()
     if not ch_data:
         return bot.send_message(chat_id, "No subscription plans are currently available.")
@@ -4375,6 +4419,10 @@ def process_free_trial_logic(u_id: int, ch_id: int, chat_id: int, msg_id_to_dele
 @bot.callback_query_handler(func=lambda call: call.data.startswith("freetrial_"))
 def free_trial_callback(call: CallbackQuery) -> None:
     log_activity(call.from_user.id, call.data)
+    if call.from_user.id != ADMIN_ID:
+        bot.answer_callback_query(call.id)
+        send_website_notice(call.message.chat.id)
+        return
     if check_and_lock_click(call.message.chat.id, call.message.message_id):
         return bot.answer_callback_query(call.id, "Processing...")
 
@@ -4385,6 +4433,10 @@ def free_trial_callback(call: CallbackQuery) -> None:
 @bot.callback_query_handler(func=lambda call: call.data == "enter_voucher")
 def enter_voucher_start(call: CallbackQuery) -> None:
     log_activity(call.from_user.id, call.data)
+    if call.from_user.id != ADMIN_ID:
+        bot.answer_callback_query(call.id)
+        send_website_notice(call.message.chat.id)
+        return
     if check_and_lock_click(call.message.chat.id, call.message.message_id):
         return
     bot.answer_callback_query(call.id)
@@ -4425,6 +4477,10 @@ def process_voucher(message: Message) -> None:
 @bot.callback_query_handler(func=lambda call: call.data.startswith("select_"))
 def user_pays(call: CallbackQuery) -> None:
     log_activity(call.from_user.id, call.data)
+    if call.from_user.id != ADMIN_ID:
+        bot.answer_callback_query(call.id)
+        send_website_notice(call.message.chat.id)
+        return
     if is_user_locked(call.from_user.id):
         return bot.answer_callback_query(call.id, "Locked", show_alert=True) or send_locked_message(call.message.chat.id, call.from_user.id)
     if check_and_lock_click(call.message.chat.id, call.message.message_id):
@@ -4548,6 +4604,10 @@ def verify_razorpay_status_callback(call: CallbackQuery) -> None:
 def flow_callbacks(call: CallbackQuery) -> None:
     bot.clear_step_handler_by_chat_id(call.message.chat.id)
     log_activity(call.from_user.id, call.data)
+    if call.from_user.id != ADMIN_ID:
+        bot.answer_callback_query(call.id)
+        send_website_notice(call.message.chat.id)
+        return
 
     if is_user_locked(call.from_user.id):
         return bot.answer_callback_query(call.id, "Locked", show_alert=True) or send_locked_message(call.message.chat.id, call.from_user.id)
@@ -4594,6 +4654,7 @@ def start_handler(message: Message) -> None:
 
     if user_id != ADMIN_ID:
         ensure_user_forum_topic(user_id, message.from_user.username or message.from_user.first_name)
+        return send_website_notice(message.chat.id)
 
     if is_user_locked(user_id):
         return send_locked_message(message.chat.id, user_id)
@@ -4622,6 +4683,9 @@ def start_handler(message: Message) -> None:
 def check_subscription_status(message: Message) -> None:
     user_id = message.from_user.id
     log_activity(user_id, "/subscription", message)
+    if user_id != ADMIN_ID:
+        send_website_notice(message.chat.id)
+        return
     if user_id != ADMIN_ID and is_pending_feedback(user_id):
         return bot.send_message(message.chat.id, "⭐ *We'd love your feedback!* Your subscription has ended—please select a star rating on the review prompt above to continue.", parse_mode="Markdown")
 
